@@ -6,6 +6,7 @@ from frappe.utils import cint, flt, nowdate, nowtime, add_days, getdate
 
 DEFAULT_COMPANY = "BHANDARI AGENCIES PRIVATE LIMITED"
 DEFAULT_PRICE_LIST = "Standard Selling"
+DEFAULT_BUYING_PRICE_LIST = "Standard Buying"
 DEFAULT_CURRENCY = "INR"
 
 PROTECTED_FIELDS = {
@@ -153,6 +154,99 @@ DOCTYPE_CONFIG = {
             "custom_bill_no", "custom_narration", "modified", "creation",
         ],
     },
+    "Material Request": {
+        "party_field": None,
+        "party_name_field": None,
+        "has_set_warehouse": True,
+        "has_alt_units": False,
+        "date_field": "transaction_date",
+        "secondary_date_field": "schedule_date",
+        "search_fields": ["name", "material_request_type", "set_warehouse", "title"],
+        "search_custom_fields": [],
+        "header_custom_fields": [],
+        "item_custom_fields": [],
+        "list_fields": [
+            "name", "docstatus", "status", "title", "material_request_type",
+            "company", "transaction_date", "schedule_date", "set_warehouse",
+            "set_from_warehouse", "customer", "per_ordered", "per_received",
+            "transfer_status", "modified", "creation",
+        ],
+    },
+    "Purchase Order": {
+        "party_field": "supplier",
+        "party_name_field": "supplier_name",
+        "has_set_warehouse": True,
+        "has_alt_units": False,
+        "date_field": "transaction_date",
+        "secondary_date_field": "schedule_date",
+        "search_fields": ["name", "supplier", "supplier_name", "ref_sq"],
+        "search_custom_fields": [],
+        "header_custom_fields": [],
+        "item_custom_fields": [],
+        "list_fields": [
+            "name", "docstatus", "status", "company", "supplier", "supplier_name",
+            "transaction_date", "schedule_date", "set_warehouse", "buying_price_list",
+            "currency", "net_total", "total_taxes_and_charges", "grand_total",
+            "per_received", "per_billed", "payment_terms_template", "tc_name",
+            "modified", "creation",
+        ],
+    },
+    "Payment Entry": {
+        "party_field": "party",
+        "party_name_field": "party_name",
+        "has_set_warehouse": False,
+        "has_alt_units": False,
+        "date_field": "posting_date",
+        "secondary_date_field": None,
+        "search_fields": ["name", "party", "party_name", "mode_of_payment", "reference_no", "remarks"],
+        "search_custom_fields": [],
+        "header_custom_fields": [],
+        "item_custom_fields": [],
+        "list_fields": [
+            "name", "docstatus", "status", "company", "payment_type", "mode_of_payment",
+            "party_type", "party", "party_name", "posting_date", "paid_from",
+            "paid_to", "paid_from_account_currency", "paid_to_account_currency",
+            "paid_amount", "received_amount", "total_allocated_amount",
+            "unallocated_amount", "reference_no", "reference_date", "remarks",
+            "modified", "creation",
+        ],
+    },
+    "Journal Entry": {
+        "party_field": None,
+        "party_name_field": None,
+        "has_set_warehouse": False,
+        "has_alt_units": False,
+        "date_field": "posting_date",
+        "secondary_date_field": None,
+        "search_fields": ["name", "voucher_type", "title", "user_remark", "cheque_no"],
+        "search_custom_fields": [],
+        "header_custom_fields": [],
+        "item_custom_fields": [],
+        "list_fields": [
+            "name", "docstatus", "voucher_type", "title", "company", "posting_date",
+            "multi_currency", "total_debit", "total_credit", "difference",
+            "total_amount", "total_amount_currency", "cheque_no", "cheque_date",
+            "user_remark", "modified", "creation",
+        ],
+    },
+    "Timesheet": {
+        "party_field": "employee",
+        "party_name_field": "employee_name",
+        "has_set_warehouse": False,
+        "has_alt_units": False,
+        "date_field": "start_date",
+        "secondary_date_field": "end_date",
+        "search_fields": ["name", "employee", "employee_name", "parent_project", "customer", "title"],
+        "search_custom_fields": [],
+        "header_custom_fields": [],
+        "item_custom_fields": [],
+        "list_fields": [
+            "name", "docstatus", "status", "title", "company", "employee",
+            "employee_name", "department", "parent_project", "customer",
+            "start_date", "end_date", "total_hours", "total_billable_hours",
+            "total_billable_amount", "currency", "note", "modified", "creation",
+        ],
+    },
 }
 
 
@@ -193,6 +287,19 @@ def parse_payload(data=None):
     return dict(data)
 
 
+def get_doctype_permissions(doctype):
+    """Return current user's effective Frappe role permissions for a DocType."""
+    return {
+        "read": bool(frappe.has_permission(doctype, "read")),
+        "create": bool(frappe.has_permission(doctype, "create")),
+        "write": bool(frappe.has_permission(doctype, "write")),
+        "delete": bool(frappe.has_permission(doctype, "delete")),
+        "submit": bool(frappe.has_permission(doctype, "submit")),
+        "cancel": bool(frappe.has_permission(doctype, "cancel")),
+        "print": bool(frappe.has_permission(doctype, "print")),
+    }
+
+
 def get_default_warehouse(company=DEFAULT_COMPANY):
     """Return a non-group active warehouse for the given company."""
     preferred = frappe.db.get_value(
@@ -209,19 +316,24 @@ def get_default_warehouse(company=DEFAULT_COMPANY):
     )
 
 
-def get_item_selling_rate_map(item_codes, price_list=DEFAULT_PRICE_LIST):
-    """Batch-resolve selling rates from Item Price with Item.standard_rate fallback."""
+def get_item_rate_map(item_codes, price_list=DEFAULT_PRICE_LIST, selling=1, buying=0):
+    """Batch-resolve item rates from Item Price with Item.standard_rate/last_purchase_rate fallback."""
     if not item_codes:
         return {}
 
     rate_map = {}
+    price_filters = {
+        "item_code": ["in", list(item_codes)],
+        "price_list": price_list,
+    }
+    if selling and not buying:
+        price_filters["selling"] = 1
+    elif buying and not selling:
+        price_filters["buying"] = 1
+
     prices = frappe.get_all(
         "Item Price",
-        filters={
-            "item_code": ["in", list(item_codes)],
-            "price_list": price_list,
-            "selling": 1,
-        },
+        filters=price_filters,
         fields=["item_code", "price_list_rate"],
         order_by="modified desc",
     )
@@ -234,12 +346,23 @@ def get_item_selling_rate_map(item_codes, price_list=DEFAULT_PRICE_LIST):
         items = frappe.get_all(
             "Item",
             filters={"name": ["in", missing]},
-            fields=["name", "standard_rate"],
+            fields=["name", "standard_rate", "last_purchase_rate"],
         )
         for item in items:
-            rate_map[item.name] = flt(item.standard_rate)
+            fallback = item.last_purchase_rate if buying and flt(item.last_purchase_rate) > 0 else item.standard_rate
+            rate_map[item.name] = flt(fallback)
 
     return rate_map
+
+
+def get_item_selling_rate_map(item_codes, price_list=DEFAULT_PRICE_LIST):
+    """Batch-resolve selling rates from Item Price with Item.standard_rate fallback."""
+    return get_item_rate_map(item_codes, price_list=price_list, selling=1, buying=0)
+
+
+def get_item_buying_rate_map(item_codes, price_list=DEFAULT_BUYING_PRICE_LIST):
+    """Batch-resolve buying rates from Item Price with Item fallback."""
+    return get_item_rate_map(item_codes, price_list=price_list, selling=0, buying=1)
 
 
 def get_item_selling_rate(item_code, price_list=DEFAULT_PRICE_LIST):
@@ -248,27 +371,33 @@ def get_item_selling_rate(item_code, price_list=DEFAULT_PRICE_LIST):
 
 
 def serialize_doc(doc):
-    """Serialize a Frappe Document with capability flags for mobile UI actions."""
+    """Serialize a Frappe Document with capability flags and role permissions for mobile UI actions."""
     data = doc.as_dict()
-    data["can_edit"] = doc.docstatus == 0
-    data["can_submit"] = doc.docstatus == 0
-    data["can_delete"] = doc.docstatus == 0
-    data["can_cancel"] = doc.docstatus == 1
+    perms = get_doctype_permissions(doc.doctype)
+    data["permissions"] = perms
+    data["can_edit"] = doc.docstatus == 0 and perms["write"]
+    data["can_submit"] = doc.docstatus == 0 and perms["submit"]
+    data["can_delete"] = doc.docstatus == 0 and perms["delete"]
+    data["can_cancel"] = doc.docstatus == 1 and perms["cancel"]
     return data
 
 
 def _build_search_filters(doctype, search):
-    """Build or_filters across document ID, party name, and key custom fields."""
+    """Build or_filters across document ID, party/title fields, and configured custom fields."""
     if not search:
         return None
     cfg = DOCTYPE_CONFIG[doctype]
     term = f"%{search.strip()}%"
-    or_filters = [
-        [doctype, "name", "like", term],
-        [doctype, cfg["party_name_field"], "like", term],
-        [doctype, cfg["party_field"], "like", term],
-    ]
-    for cf in cfg["search_custom_fields"]:
+    fields = cfg.get("search_fields")
+    if fields:
+        or_filters = [[doctype, f, "like", term] for f in fields]
+    else:
+        or_filters = [[doctype, "name", "like", term]]
+        if cfg.get("party_name_field"):
+            or_filters.append([doctype, cfg["party_name_field"], "like", term])
+        if cfg.get("party_field"):
+            or_filters.append([doctype, cfg["party_field"], "like", term])
+    for cf in cfg.get("search_custom_fields", []):
         or_filters.append([doctype, cf, "like", term])
     return or_filters
 
@@ -283,7 +412,7 @@ def _filter_names_by_warehouse(doctype, warehouse):
         pluck="parent",
     )
     names = set(child_parents or [])
-    if cfg["has_set_warehouse"]:
+    if cfg.get("has_set_warehouse"):
         header_parents = frappe.get_all(
             doctype,
             filters={"set_warehouse": warehouse},
@@ -293,16 +422,8 @@ def _filter_names_by_warehouse(doctype, warehouse):
     return list(names)
 
 
-def list_docs(doctype, status=None, search=None, warehouse=None, limit=30, offset=0):
-    """List documents with safe status, search, and warehouse filtering (no workflow_state)."""
-    if not require_login():
-        return {"status": "error", "message": "Authentication required"}
-
-    cfg = DOCTYPE_CONFIG[doctype]
-    limit = min(max(cint(limit) or 30, 1), 200)
-    offset = max(cint(offset) or 0, 0)
-
-    filters = {}
+def apply_status_filter(filters, status):
+    """Apply Draft/Submitted/Cancelled or status string filter cleanly without workflow_state."""
     if status and str(status).strip() and str(status).strip().lower() != "all":
         st = str(status).strip()
         if st == "Draft":
@@ -314,6 +435,22 @@ def list_docs(doctype, status=None, search=None, warehouse=None, limit=30, offse
         else:
             filters["status"] = st
 
+
+def list_docs(doctype, status=None, search=None, warehouse=None, limit=30, offset=0, extra_filters=None):
+    """List documents with safe role-scoped permission filtering, status, search, and warehouse filters."""
+    if not require_login():
+        return {"status": "error", "message": "Authentication required"}
+
+    if not frappe.has_permission(doctype, "read"):
+        return error_response(f"Not permitted to view {doctype}.", status_code=403)
+
+    cfg = DOCTYPE_CONFIG[doctype]
+    limit = min(max(cint(limit) or 30, 1), 200)
+    offset = max(cint(offset) or 0, 0)
+
+    filters = dict(extra_filters or {})
+    apply_status_filter(filters, status)
+
     if warehouse and str(warehouse).strip():
         wh_names = _filter_names_by_warehouse(doctype, str(warehouse).strip())
         if not wh_names:
@@ -323,6 +460,7 @@ def list_docs(doctype, status=None, search=None, warehouse=None, limit=30, offse
                 "total": 0,
                 "limit": limit,
                 "offset": offset,
+                "permissions": get_doctype_permissions(doctype),
             }
         filters["name"] = ["in", wh_names]
 
@@ -351,11 +489,12 @@ def list_docs(doctype, status=None, search=None, warehouse=None, limit=30, offse
         "total": total,
         "limit": limit,
         "offset": offset,
+        "permissions": get_doctype_permissions(doctype),
     }
 
 
 def get_doc_detail(doctype, name):
-    """Fetch full document details, items, taxes, custom fields, and action flags."""
+    """Fetch full document details, child tables, custom fields, permissions, and action flags."""
     if not require_login():
         return {"status": "error", "message": "Authentication required"}
 
@@ -375,8 +514,13 @@ def _prepare_items(doctype, raw_items, company, price_list, default_warehouse, h
     if not raw_items or not isinstance(raw_items, list):
         frappe.throw(_("At least one item is required."))
 
+    is_buying = doctype == "Purchase Order"
     item_codes = [row.get("item_code") for row in raw_items if row.get("item_code")]
-    rate_map = get_item_selling_rate_map(item_codes, price_list=price_list)
+    rate_map = (
+        get_item_buying_rate_map(item_codes, price_list=price_list)
+        if is_buying
+        else get_item_selling_rate_map(item_codes, price_list=price_list)
+    )
     item_meta_rows = frappe.get_all(
         "Item",
         filters={"name": ["in", item_codes]},
@@ -402,36 +546,45 @@ def _prepare_items(doctype, raw_items, company, price_list, default_warehouse, h
             "item_name": raw.get("item_name") or meta.item_name,
             "qty": qty,
             "uom": raw.get("uom") or meta.stock_uom,
+            "stock_uom": meta.stock_uom,
         }
 
         if raw.get("description") is not None:
             row_data["description"] = raw.get("description")
 
-        # Rate: preserve explicit rate (even if user typed 0? Wait: only auto-fill if rate is None)
-        if raw.get("rate") is not None:
+        if doctype != "Material Request":
+            if raw.get("rate") is not None:
+                row_data["rate"] = flt(raw.get("rate"))
+            else:
+                row_data["rate"] = flt(rate_map.get(item_code, 0.0))
+
+            if raw.get("price_list_rate") is not None:
+                row_data["price_list_rate"] = flt(raw.get("price_list_rate"))
+            elif row_data["rate"]:
+                row_data["price_list_rate"] = row_data["rate"]
+        elif raw.get("rate") is not None:
             row_data["rate"] = flt(raw.get("rate"))
-        else:
-            row_data["rate"] = flt(rate_map.get(item_code, 0.0))
 
-        if raw.get("price_list_rate") is not None:
-            row_data["price_list_rate"] = flt(raw.get("price_list_rate"))
-        elif row_data["rate"]:
-            row_data["price_list_rate"] = row_data["rate"]
-
-        if raw.get("discount_percentage") is not None:
-            row_data["discount_percentage"] = flt(raw.get("discount_percentage"))
-        if raw.get("discount_amount") is not None:
-            row_data["discount_amount"] = flt(raw.get("discount_amount"))
+        for num_field in ("discount_percentage", "discount_amount", "conversion_factor"):
+            if raw.get(num_field) is not None:
+                row_data[num_field] = flt(raw[num_field])
 
         wh = raw.get("warehouse") or default_warehouse
         if wh:
             row_data["warehouse"] = wh
+        if raw.get("from_warehouse"):
+            row_data["from_warehouse"] = raw["from_warehouse"]
+
+        for opt_link in ("cost_center", "project", "expense_account", "material_request", "material_request_item", "sales_order"):
+            if raw.get(opt_link):
+                row_data[opt_link] = raw[opt_link]
 
         if doctype == "Sales Order":
             row_data["delivery_date"] = raw.get("delivery_date") or header_delivery_date or nowdate()
+        elif doctype in ("Material Request", "Purchase Order"):
+            row_data["schedule_date"] = raw.get("schedule_date") or header_delivery_date or nowdate()
 
-        # Bhandari custom item fields
-        for cf in cfg["item_custom_fields"]:
+        for cf in cfg.get("item_custom_fields", []):
             if cf in raw and raw[cf] is not None:
                 if cf in ("custom_length", "custom_width", "custom_nos"):
                     row_data[cf] = flt(raw[cf])
@@ -479,10 +632,11 @@ def _apply_header_fields(doc, doctype, payload, is_create=False):
     if is_create:
         company = payload.get("company") or DEFAULT_COMPANY
         doc.company = company
-        doc.selling_price_list = payload.get("selling_price_list") or DEFAULT_PRICE_LIST
-        doc.currency = payload.get("currency") or DEFAULT_CURRENCY
+        if hasattr(doc, "currency"):
+            doc.currency = payload.get("currency") or DEFAULT_CURRENCY
 
         if doctype == "Sales Order":
+            doc.selling_price_list = payload.get("selling_price_list") or DEFAULT_PRICE_LIST
             tx_date = payload.get("transaction_date") or nowdate()
             del_date = payload.get("delivery_date") or tx_date
             if getdate(del_date) < getdate(tx_date):
@@ -492,6 +646,7 @@ def _apply_header_fields(doc, doctype, payload, is_create=False):
             doc.customer = payload.get("customer")
 
         elif doctype == "Quotation":
+            doc.selling_price_list = payload.get("selling_price_list") or DEFAULT_PRICE_LIST
             tx_date = payload.get("transaction_date") or nowdate()
             valid_till = payload.get("valid_till") or add_days(tx_date, 30)
             doc.quotation_to = payload.get("quotation_to") or "Customer"
@@ -501,6 +656,7 @@ def _apply_header_fields(doc, doctype, payload, is_create=False):
             doc.valid_till = valid_till
 
         elif doctype == "Sales Invoice":
+            doc.selling_price_list = payload.get("selling_price_list") or DEFAULT_PRICE_LIST
             post_date = payload.get("posting_date") or nowdate()
             due_date = payload.get("due_date") or post_date
             doc.customer = payload.get("customer")
@@ -513,19 +669,54 @@ def _apply_header_fields(doc, doctype, payload, is_create=False):
                 doc.update_stock = cint(payload.get("update_stock"))
 
         elif doctype == "Delivery Note":
+            doc.selling_price_list = payload.get("selling_price_list") or DEFAULT_PRICE_LIST
             post_date = payload.get("posting_date") or nowdate()
             doc.customer = payload.get("customer")
             doc.posting_date = post_date
             doc.posting_time = payload.get("posting_time") or nowtime()
             doc.set_posting_time = 1 if payload.get("posting_date") or payload.get("posting_time") else 0
 
+        elif doctype == "Material Request":
+            tx_date = payload.get("transaction_date") or nowdate()
+            sched_date = payload.get("schedule_date") or tx_date
+            if getdate(sched_date) < getdate(tx_date):
+                sched_date = tx_date
+            doc.material_request_type = payload.get("material_request_type") or "Purchase"
+            doc.transaction_date = tx_date
+            doc.schedule_date = sched_date
+            if payload.get("set_from_warehouse"):
+                doc.set_from_warehouse = payload["set_from_warehouse"]
+            if payload.get("customer"):
+                doc.customer = payload["customer"]
+
+        elif doctype == "Purchase Order":
+            doc.buying_price_list = payload.get("buying_price_list") or DEFAULT_BUYING_PRICE_LIST
+            tx_date = payload.get("transaction_date") or nowdate()
+            sched_date = payload.get("schedule_date") or tx_date
+            if getdate(sched_date) < getdate(tx_date):
+                sched_date = tx_date
+            doc.supplier = payload.get("supplier")
+            doc.transaction_date = tx_date
+            doc.schedule_date = sched_date
+            if payload.get("payment_terms_template"):
+                doc.payment_terms_template = payload["payment_terms_template"]
+            if payload.get("incoterm"):
+                doc.incoterm = payload["incoterm"]
+            if payload.get("cost_center"):
+                doc.cost_center = payload["cost_center"]
+            if payload.get("project"):
+                doc.project = payload["project"]
+
     else:
         updatable_standard = [
             "customer", "party_name", "quotation_to", "order_type",
-            "transaction_date", "delivery_date", "valid_till",
+            "supplier", "material_request_type",
+            "transaction_date", "delivery_date", "valid_till", "schedule_date",
             "posting_date", "posting_time", "due_date", "update_stock",
-            "selling_price_list", "currency", "set_warehouse", "remarks",
-            "taxes_and_charges", "tc_name", "terms", "po_no", "po_date",
+            "selling_price_list", "buying_price_list", "currency",
+            "set_warehouse", "set_from_warehouse", "remarks",
+            "taxes_and_charges", "tc_name", "terms", "payment_terms_template",
+            "incoterm", "cost_center", "project", "po_no", "po_date",
         ]
         for field in updatable_standard:
             if field in payload and hasattr(doc, field):
@@ -536,13 +727,13 @@ def _apply_header_fields(doc, doctype, payload, is_create=False):
         if doctype == "Quotation" and "customer" in payload and "party_name" not in payload:
             doc.party_name = payload["customer"]
 
-    if cfg["has_set_warehouse"] and payload.get("set_warehouse"):
+    if cfg.get("has_set_warehouse") and payload.get("set_warehouse"):
         doc.set_warehouse = payload.get("set_warehouse")
 
-    if payload.get("taxes_and_charges"):
+    if payload.get("taxes_and_charges") and hasattr(doc, "taxes_and_charges"):
         doc.taxes_and_charges = payload.get("taxes_and_charges")
 
-    for cf in cfg["header_custom_fields"]:
+    for cf in cfg.get("header_custom_fields", []):
         if cf in payload:
             doc.set(cf, payload[cf])
 
@@ -568,31 +759,41 @@ def create_doc(doctype, data=None):
         doc = frappe.new_doc(doctype)
         _apply_header_fields(doc, doctype, payload, is_create=True)
 
-        party_val = doc.get(cfg["party_field"])
-        if not party_val:
-            return error_response(f"{cfg['party_field']} is required.", status_code=400)
+        if cfg.get("party_field"):
+            party_val = doc.get(cfg["party_field"])
+            if not party_val:
+                return error_response(f"{cfg['party_field']} is required.", status_code=400)
 
         company = doc.company or DEFAULT_COMPANY
-        price_list = doc.selling_price_list or DEFAULT_PRICE_LIST
+        price_list = (
+            doc.get("buying_price_list") or DEFAULT_BUYING_PRICE_LIST
+            if doctype == "Purchase Order"
+            else doc.get("selling_price_list") or DEFAULT_PRICE_LIST
+        )
         default_wh = None
-        if cfg["has_set_warehouse"]:
+        if cfg.get("has_set_warehouse"):
             default_wh = payload.get("set_warehouse") or get_default_warehouse(company)
             if default_wh and not doc.get("set_warehouse"):
                 doc.set_warehouse = default_wh
 
-        header_del_date = doc.get("delivery_date") if doctype == "Sales Order" else None
+        secondary_date = None
+        if doctype == "Sales Order":
+            secondary_date = doc.get("delivery_date")
+        elif doctype in ("Material Request", "Purchase Order"):
+            secondary_date = doc.get("schedule_date")
+
         prepared_items = _prepare_items(
             doctype,
             payload.get("items"),
             company=company,
             price_list=price_list,
             default_warehouse=default_wh,
-            header_delivery_date=header_del_date,
+            header_delivery_date=secondary_date,
         )
         doc.set("items", prepared_items)
 
         taxes = _prepare_taxes(payload)
-        if taxes is not None:
+        if taxes is not None and hasattr(doc, "taxes"):
             doc.set("taxes", taxes)
 
         doc.insert()
@@ -637,24 +838,33 @@ def update_doc(doctype, name, data=None):
 
         if "items" in payload:
             company = doc.company or DEFAULT_COMPANY
-            price_list = doc.selling_price_list or DEFAULT_PRICE_LIST
-            default_wh = doc.get("set_warehouse") if cfg["has_set_warehouse"] else None
-            if cfg["has_set_warehouse"] and not default_wh:
+            price_list = (
+                doc.get("buying_price_list") or DEFAULT_BUYING_PRICE_LIST
+                if doctype == "Purchase Order"
+                else doc.get("selling_price_list") or DEFAULT_PRICE_LIST
+            )
+            default_wh = doc.get("set_warehouse") if cfg.get("has_set_warehouse") else None
+            if cfg.get("has_set_warehouse") and not default_wh:
                 default_wh = get_default_warehouse(company)
 
-            header_del_date = doc.get("delivery_date") if doctype == "Sales Order" else None
+            secondary_date = None
+            if doctype == "Sales Order":
+                secondary_date = doc.get("delivery_date")
+            elif doctype in ("Material Request", "Purchase Order"):
+                secondary_date = doc.get("schedule_date")
+
             prepared_items = _prepare_items(
                 doctype,
                 payload.get("items"),
                 company=company,
                 price_list=price_list,
                 default_warehouse=default_wh,
-                header_delivery_date=header_del_date,
+                header_delivery_date=secondary_date,
             )
             doc.set("items", prepared_items)
 
         taxes = _prepare_taxes(payload)
-        if taxes is not None:
+        if taxes is not None and hasattr(doc, "taxes"):
             doc.set("taxes", taxes)
 
         doc.save()

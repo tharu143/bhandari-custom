@@ -6,13 +6,28 @@ from frappe.utils import cint, get_url, now_datetime
 from frappe.utils.file_manager import save_file
 from bhandari_custom.api.utils import error_response, parse_payload, require_login
 
-ALLOWED_DOC_TYPES = {"Sales Order", "Quotation", "Sales Invoice", "Delivery Note"}
+ALLOWED_DOC_TYPES = {
+    "Sales Order",
+    "Quotation",
+    "Sales Invoice",
+    "Delivery Note",
+    "Material Request",
+    "Purchase Order",
+    "Payment Entry",
+    "Journal Entry",
+    "Timesheet",
+}
 
 DEFAULT_PRINT_FORMATS = {
     "Sales Order": "Sales Order Classic",
     "Quotation": "Quotation Classic",
     "Sales Invoice": "Tax Invoice",
     "Delivery Note": "Delivery Note Classic",
+    "Material Request": "Standard",
+    "Purchase Order": "Standard",
+    "Payment Entry": "Standard",
+    "Journal Entry": "Standard",
+    "Timesheet": "Standard",
 }
 
 

@@ -119,6 +119,7 @@ def _apply_payment_fields(doc, payload, is_create=False):
 
     if "references" in payload and isinstance(payload["references"], list):
         refs = []
+        remaining_to_allocate = paid_amt
         for row in payload["references"]:
             ref_name = row.get("reference_name") or row.get("name")
             ref_dt = row.get("reference_doctype")
@@ -131,10 +132,18 @@ def _apply_payment_fields(doc, payload, is_create=False):
                         break
             if not ref_dt:
                 continue
+
+            requested_alloc = flt(row.get("allocated_amount"))
+            if requested_alloc > 0 and not payload.get("allow_excess_allocation"):
+                capped_alloc = round(min(requested_alloc, max(remaining_to_allocate, 0.0)), 2)
+                remaining_to_allocate = round(remaining_to_allocate - capped_alloc, 2)
+            else:
+                capped_alloc = requested_alloc
+
             ref_row = {
                 "reference_doctype": ref_dt,
                 "reference_name": ref_name,
-                "allocated_amount": flt(row.get("allocated_amount")),
+                "allocated_amount": capped_alloc,
             }
             for opt_ref in ("due_date", "total_amount", "outstanding_amount", "exchange_rate", "payment_term"):
                 if row.get(opt_ref) is not None:
@@ -294,7 +303,7 @@ def get_outstanding_references(
     get_invoices=1,
     get_orders=0,
     paid_amount=0,
-    auto_allocate=0,
+    auto_allocate=None,
     party_account=None,
     posting_date=None,
 ):
@@ -303,6 +312,8 @@ def get_outstanding_references(
         return {"status": "error", "message": "Authentication required"}
 
     try:
+        paid_val = flt(paid_amount)
+        should_allocate = bool(cint(auto_allocate)) if auto_allocate is not None else (paid_val > 0)
         result = _fetch_outstanding_refs(
             party_type=party_type,
             party=party,
@@ -311,8 +322,8 @@ def get_outstanding_references(
             posting_date=posting_date,
             get_invoices=bool(cint(get_invoices)),
             get_orders=bool(cint(get_orders)),
-            paid_amount=flt(paid_amount),
-            auto_allocate=bool(cint(auto_allocate)),
+            paid_amount=paid_val,
+            auto_allocate=should_allocate,
         )
         return {"status": "success", "data": result}
     except frappe.PermissionError as e:
@@ -327,7 +338,7 @@ def get_outstanding_invoices(
     party,
     company=DEFAULT_COMPANY,
     paid_amount=0,
-    auto_allocate=0,
+    auto_allocate=None,
     party_account=None,
     posting_date=None,
 ):
@@ -351,7 +362,7 @@ def get_outstanding_orders(
     party,
     company=DEFAULT_COMPANY,
     paid_amount=0,
-    auto_allocate=0,
+    auto_allocate=None,
     party_account=None,
     posting_date=None,
 ):

@@ -2,7 +2,7 @@
 import json
 import frappe
 from frappe import _
-from frappe.utils import cint, flt, nowdate, nowtime, add_days, getdate
+from frappe.utils import cint, flt, nowdate, nowtime, add_days, getdate, strip_html_tags
 
 DEFAULT_COMPANY = "BHANDARI AGENCIES PRIVATE LIMITED"
 DEFAULT_PRICE_LIST = "Standard Selling"
@@ -251,9 +251,10 @@ DOCTYPE_CONFIG = {
 
 
 def error_response(message, status_code=400):
-    """Return a clean JSON error payload with an explicit HTTP status code."""
+    """Return a clean plain-text JSON error payload with an explicit HTTP status code."""
     frappe.local.response["http_status_code"] = status_code
-    return {"status": "error", "message": str(message)}
+    clean_msg = strip_html_tags(str(message)).strip()
+    return {"status": "error", "message": clean_msg}
 
 
 def require_login():

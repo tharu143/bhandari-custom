@@ -83,18 +83,8 @@ def list_journal_entry(status=None, voucher_type=None, multi_currency=None, sear
 
 @frappe.whitelist()
 def get_journal_entry(name):
-    """Get Journal Entry detail including debit/credit accounts and attached verification files."""
-    res = get_doc_detail(DOCTYPE, name)
-    if res.get("status") == "success":
-        attachments = frappe.get_all(
-            "File",
-            filters={"attached_to_doctype": DOCTYPE, "attached_to_name": name},
-            fields=["name", "file_name", "file_url", "is_private", "creation"],
-            order_by="creation desc",
-        )
-        res["data"]["attachments"] = attachments
-        res["data"]["has_attachments"] = len(attachments) > 0
-    return res
+    """Get Journal Entry detail including debit/credit accounts, attachments, and connections."""
+    return get_doc_detail(DOCTYPE, name)
 
 
 @frappe.whitelist()

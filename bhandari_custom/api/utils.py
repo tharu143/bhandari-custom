@@ -495,7 +495,7 @@ def list_docs(doctype, status=None, search=None, warehouse=None, limit=30, offse
 
 
 def get_doc_detail(doctype, name):
-    """Fetch full document details, child tables, custom fields, permissions, and action flags."""
+    """Fetch full document details, child tables, custom fields, attachments, connections, and action flags."""
     if not require_login():
         return {"status": "error", "message": "Authentication required"}
 
@@ -506,7 +506,15 @@ def get_doc_detail(doctype, name):
     if not frappe.has_permission(doctype, "read", doc):
         return error_response(f"Not permitted to view {doctype} '{name}'.", status_code=403)
 
-    return {"status": "success", "data": serialize_doc(doc)}
+    from bhandari_custom.api.actions import fetch_doc_attachments, fetch_doc_connections
+
+    data = serialize_doc(doc)
+    attachments = fetch_doc_attachments(doctype, name)
+    data["attachments"] = attachments
+    data["attachments_count"] = len(attachments)
+    data["has_attachments"] = len(attachments) > 0
+    data["connections"] = fetch_doc_connections(doc)
+    return {"status": "success", "data": data}
 
 
 def _prepare_items(doctype, raw_items, company, price_list, default_warehouse, header_delivery_date=None):

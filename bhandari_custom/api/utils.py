@@ -250,11 +250,19 @@ DOCTYPE_CONFIG = {
 }
 
 
-def error_response(message, status_code=400):
-    """Return a clean plain-text JSON error payload with an explicit HTTP status code."""
+def error_response(message, status_code=400, error_code=None):
+    """Return a clean plain-text JSON error payload with an explicit HTTP status code and error_code."""
     frappe.local.response["http_status_code"] = status_code
     clean_msg = strip_html_tags(str(message)).strip()
-    return {"status": "error", "message": clean_msg}
+    if not error_code:
+        error_code = (
+            "AUTH_REQUIRED" if status_code == 401
+            else "PERMISSION_DENIED" if status_code == 403
+            else "NOT_FOUND" if status_code == 404
+            else "SERVICE_UNAVAILABLE" if status_code == 503
+            else "VALIDATION_ERROR"
+        )
+    return {"status": "error", "error_code": error_code, "message": clean_msg}
 
 
 def require_login():

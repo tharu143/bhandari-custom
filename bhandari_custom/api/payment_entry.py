@@ -120,11 +120,20 @@ def _apply_payment_fields(doc, payload, is_create=False):
     if "references" in payload and isinstance(payload["references"], list):
         refs = []
         for row in payload["references"]:
-            if not row.get("reference_doctype") or not row.get("reference_name"):
+            ref_name = row.get("reference_name") or row.get("name")
+            ref_dt = row.get("reference_doctype")
+            if not ref_name:
+                continue
+            if not ref_dt or not frappe.db.exists(ref_dt, ref_name):
+                for candidate in ("Sales Invoice", "Sales Order", "Purchase Invoice", "Purchase Order", "Journal Entry"):
+                    if frappe.db.exists(candidate, ref_name):
+                        ref_dt = candidate
+                        break
+            if not ref_dt:
                 continue
             ref_row = {
-                "reference_doctype": row["reference_doctype"],
-                "reference_name": row["reference_name"],
+                "reference_doctype": ref_dt,
+                "reference_name": ref_name,
                 "allocated_amount": flt(row.get("allocated_amount")),
             }
             for opt_ref in ("due_date", "total_amount", "outstanding_amount", "exchange_rate", "payment_term"):

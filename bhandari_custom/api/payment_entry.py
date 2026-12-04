@@ -208,12 +208,21 @@ def _fetch_outstanding_refs(
             total_allocated = round(total_allocated + alloc, 2)
 
         total_outstanding = round(total_outstanding + outstanding, 2)
+        v_type = r.get("voucher_type")
+        v_no = r.get("voucher_no")
+        due_dt = r.get("due_date") or r.get("posting_date")
+        if not r.get("due_date") and v_type in ("Sales Order", "Purchase Order") and v_no:
+            date_col = "delivery_date" if v_type == "Sales Order" else "schedule_date"
+            due_dt = frappe.db.get_value(v_type, v_no, date_col) or due_dt
+
         refs.append({
-            "reference_doctype": r.get("voucher_type"),
-            "reference_name": r.get("voucher_no"),
+            "name": v_no,
+            "reference_doctype": v_type,
+            "reference_name": v_no,
             "posting_date": r.get("posting_date"),
-            "due_date": r.get("due_date"),
+            "due_date": due_dt,
             "total_amount": total_amt,
+            "grand_total": total_amt,
             "outstanding_amount": outstanding,
             "allocated_amount": alloc,
             "exchange_rate": flt(r.get("exchange_rate")) or 1.0,

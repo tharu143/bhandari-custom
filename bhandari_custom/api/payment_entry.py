@@ -4,6 +4,7 @@ from frappe import _
 from frappe.utils import cint, flt, nowdate
 from bhandari_custom.api.utils import (
     DEFAULT_COMPANY,
+    amend_doc,
     cancel_doc,
     delete_doc,
     error_response,
@@ -452,3 +453,9 @@ def submit_payment_entry(name):
 def cancel_payment_entry(name):
     """Cancel a Submitted Payment Entry."""
     return cancel_doc(DOCTYPE, name)
+
+
+@frappe.whitelist()
+def amend_payment_entry(name, data=None):
+    """Amend a Cancelled Payment Entry into a new Draft (-1, -2 series)."""
+    return amend_doc(DOCTYPE, name, data)

@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 import frappe
 from bhandari_custom.api.utils import (
+    amend_doc,
+    build_allowed_actions,
     cancel_doc,
     create_doc,
     delete_doc,
@@ -53,9 +55,11 @@ def get_purchase_order(name):
     res = get_doc_detail(DOCTYPE, name)
     if res.get("status") == "success":
         doc = res["data"]
-        doc["can_hold"] = doc.get("docstatus") == 1 and doc.get("status") not in ("On Hold", "Closed")
-        doc["can_close"] = doc.get("docstatus") == 1 and doc.get("status") != "Closed"
-        doc["can_reopen"] = doc.get("docstatus") == 1 and doc.get("status") in ("On Hold", "Closed")
+        can_write = doc.get("permissions", {}).get("write", False)
+        doc["can_hold"] = doc.get("docstatus") == 1 and doc.get("status") not in ("On Hold", "Closed") and can_write
+        doc["can_close"] = doc.get("docstatus") == 1 and doc.get("status") != "Closed" and can_write
+        doc["can_reopen"] = doc.get("docstatus") == 1 and doc.get("status") in ("On Hold", "Closed") and can_write
+        doc["allowed_actions"] = build_allowed_actions(doc)
     return res
 
 
@@ -87,6 +91,12 @@ def submit_purchase_order(name):
 def cancel_purchase_order(name):
     """Cancel a Submitted Purchase Order."""
     return cancel_doc(DOCTYPE, name)
+
+
+@frappe.whitelist()
+def amend_purchase_order(name, data=None):
+    """Amend a Cancelled Purchase Order into a new Draft (-1, -2 series)."""
+    return amend_doc(DOCTYPE, name, data)
 
 
 @frappe.whitelist()

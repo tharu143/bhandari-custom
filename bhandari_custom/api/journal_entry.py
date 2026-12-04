@@ -6,6 +6,7 @@ from frappe.utils import cint, flt, nowdate
 from frappe.utils.file_manager import save_file
 from bhandari_custom.api.utils import (
     DEFAULT_COMPANY,
+    amend_doc,
     cancel_doc,
     delete_doc,
     error_response,
@@ -173,6 +174,12 @@ def submit_journal_entry(name):
 def cancel_journal_entry(name):
     """Cancel a Submitted Journal Entry."""
     return cancel_doc(DOCTYPE, name)
+
+
+@frappe.whitelist()
+def amend_journal_entry(name, data=None):
+    """Amend a Cancelled Journal Entry into a new Draft (-1, -2 series)."""
+    return amend_doc(DOCTYPE, name, data)
 
 
 @frappe.whitelist()

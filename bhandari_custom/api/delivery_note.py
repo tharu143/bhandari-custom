@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 import frappe
 from bhandari_custom.api.utils import (
+    amend_doc,
     cancel_doc,
     create_doc,
     delete_doc,
@@ -53,3 +54,9 @@ def submit_delivery_note(name):
 def cancel_delivery_note(name):
     """Cancel a Submitted Delivery Note."""
     return cancel_doc(DOCTYPE, name)
+
+
+@frappe.whitelist()
+def amend_delivery_note(name, data=None):
+    """Amend a Cancelled Delivery Note into a new Draft (-1, -2 series)."""
+    return amend_doc(DOCTYPE, name, data)

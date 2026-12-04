@@ -3,7 +3,9 @@ import frappe
 from frappe.utils import add_days, cint, getdate, nowdate
 from bhandari_custom.api.utils import (
     DOCTYPE_CONFIG,
+    amend_doc,
     apply_status_filter,
+    build_allowed_actions,
     cancel_doc,
     create_doc,
     delete_doc,
@@ -121,8 +123,10 @@ def get_material_request(name):
     res = get_doc_detail(DOCTYPE, name)
     if res.get("status") == "success":
         doc = res["data"]
-        doc["can_stop"] = doc.get("docstatus") == 1 and doc.get("status") != "Stopped"
-        doc["can_reopen"] = doc.get("docstatus") == 1 and doc.get("status") == "Stopped"
+        can_write = doc.get("permissions", {}).get("write", False)
+        doc["can_stop"] = doc.get("docstatus") == 1 and doc.get("status") != "Stopped" and can_write
+        doc["can_reopen"] = doc.get("docstatus") == 1 and doc.get("status") == "Stopped" and can_write
+        doc["allowed_actions"] = build_allowed_actions(doc)
     return res
 
 
@@ -154,6 +158,12 @@ def submit_material_request(name):
 def cancel_material_request(name):
     """Cancel a Submitted Material Request."""
     return cancel_doc(DOCTYPE, name)
+
+
+@frappe.whitelist()
+def amend_material_request(name, data=None):
+    """Amend a Cancelled Material Request into a new Draft (-1, -2 series)."""
+    return amend_doc(DOCTYPE, name, data)
 
 
 @frappe.whitelist()

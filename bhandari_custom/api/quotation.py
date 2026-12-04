@@ -3,6 +3,8 @@ import frappe
 from frappe.utils import cint, flt, getdate, nowdate
 from bhandari_custom.api.utils import (
     DOCTYPE_CONFIG,
+    amend_doc,
+    build_allowed_actions,
     cancel_doc,
     create_doc,
     delete_doc,
@@ -66,6 +68,7 @@ def get_quotation(name):
             and doc_data.get("status") not in ("Ordered", "Lost", "Cancelled", "Expired")
             and bool(frappe.has_permission("Sales Order", "create"))
         )
+        doc_data["allowed_actions"] = build_allowed_actions(doc_data)
     return res
 
 
@@ -97,6 +100,12 @@ def submit_quotation(name):
 def cancel_quotation(name):
     """Cancel a Submitted Quotation."""
     return cancel_doc(DOCTYPE, name)
+
+
+@frappe.whitelist()
+def amend_quotation(name, data=None):
+    """Amend a Cancelled Quotation into a new Draft (-1, -2 series)."""
+    return amend_doc(DOCTYPE, name, data)
 
 
 @frappe.whitelist()

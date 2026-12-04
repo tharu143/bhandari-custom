@@ -6,7 +6,7 @@ from urllib.parse import urlencode
 import frappe
 from frappe.utils import cint, flt, get_url, now_datetime
 from frappe.utils.file_manager import save_file
-from bhandari_custom.api.utils import error_response, parse_payload, require_login
+from bhandari_custom.api.utils import amend_doc, error_response, parse_payload, require_login
 
 ALLOWED_DOC_TYPES = {
     "Sales Order",
@@ -286,6 +286,17 @@ def fetch_doc_connections(doc):
             })
 
     return {"groups": groups, "total_count": total_count}
+
+
+@frappe.whitelist()
+def amend_document(doctype=None, name=None, data=None):
+    """Universal Amend endpoint for any cancelled submittable DocType (-1, -2 series)."""
+    payload = parse_payload() if data is None else {}
+    dt = doctype or payload.get("doctype")
+    dn = name or payload.get("name")
+    if dt not in ALLOWED_DOC_TYPES:
+        return error_response(f"Unsupported doctype '{dt}'.", status_code=400)
+    return amend_doc(dt, dn, data=data)
 
 
 @frappe.whitelist()

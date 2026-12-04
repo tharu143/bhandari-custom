@@ -6,6 +6,7 @@ from frappe import _
 from frappe.utils import cint, flt, get_datetime, now_datetime, nowdate
 from bhandari_custom.api.utils import (
     DEFAULT_COMPANY,
+    amend_doc,
     cancel_doc,
     delete_doc,
     error_response,
@@ -266,6 +267,12 @@ def submit_timesheet(name):
 def cancel_timesheet(name):
     """Cancel a Submitted Timesheet."""
     return cancel_doc(DOCTYPE, name)
+
+
+@frappe.whitelist()
+def amend_timesheet(name, data=None):
+    """Amend a Cancelled Timesheet into a new Draft (-1, -2 series)."""
+    return amend_doc(DOCTYPE, name, data)
 
 
 @frappe.whitelist()

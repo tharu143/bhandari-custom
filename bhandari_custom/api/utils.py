@@ -288,16 +288,17 @@ def parse_payload(data=None):
     return dict(data)
 
 
-def get_doctype_permissions(doctype):
-    """Return current user's effective Frappe role permissions for a DocType."""
+def get_doctype_permissions(doctype, doc=None):
+    """Return current user's effective Frappe role permissions for a DocType or specific Document."""
     return {
-        "read": bool(frappe.has_permission(doctype, "read")),
+        "read": bool(frappe.has_permission(doctype, "read", doc=doc)),
         "create": bool(frappe.has_permission(doctype, "create")),
-        "write": bool(frappe.has_permission(doctype, "write")),
-        "delete": bool(frappe.has_permission(doctype, "delete")),
-        "submit": bool(frappe.has_permission(doctype, "submit")),
-        "cancel": bool(frappe.has_permission(doctype, "cancel")),
-        "print": bool(frappe.has_permission(doctype, "print")),
+        "write": bool(frappe.has_permission(doctype, "write", doc=doc)),
+        "delete": bool(frappe.has_permission(doctype, "delete", doc=doc)),
+        "submit": bool(frappe.has_permission(doctype, "submit", doc=doc)),
+        "cancel": bool(frappe.has_permission(doctype, "cancel", doc=doc)),
+        "amend": bool(frappe.has_permission(doctype, "amend", doc=doc)),
+        "print": bool(frappe.has_permission(doctype, "print", doc=doc)),
     }
 
 
@@ -371,15 +372,57 @@ def get_item_selling_rate(item_code, price_list=DEFAULT_PRICE_LIST):
     return get_item_selling_rate_map([item_code], price_list=price_list).get(item_code, 0.0)
 
 
+def build_allowed_actions(doc_data):
+    """Build ordered list of allowed action keys for mobile UI buttons based on docstatus & role permissions."""
+    actions = []
+    if doc_data.get("can_edit"):
+        actions.append("edit")
+    if doc_data.get("can_submit"):
+        actions.append("submit")
+    if doc_data.get("can_delete"):
+        actions.append("delete")
+    if doc_data.get("can_cancel"):
+        actions.append("cancel")
+    if doc_data.get("can_amend"):
+        actions.append("amend")
+    if doc_data.get("can_create_sales_order"):
+        actions.append("create_sales_order")
+    if doc_data.get("can_create_delivery_note"):
+        actions.append("create_delivery_note")
+    if doc_data.get("can_create_sales_invoice"):
+        actions.append("create_sales_invoice")
+    if doc_data.get("can_create_payment_entry"):
+        actions.append("create_payment_entry")
+    if doc_data.get("can_stop"):
+        actions.append("stop")
+    if doc_data.get("can_hold"):
+        actions.append("hold")
+    if doc_data.get("can_close"):
+        actions.append("close")
+    if doc_data.get("can_reopen"):
+        actions.append("reopen")
+    if doc_data.get("permissions", {}).get("print"):
+        actions.append("print")
+    return actions
+
+
 def serialize_doc(doc):
-    """Serialize a Frappe Document with capability flags and role permissions for mobile UI actions."""
+    """Serialize a Frappe Document with capability flags, amend links, and role permissions for mobile UI actions."""
     data = doc.as_dict()
-    perms = get_doctype_permissions(doc.doctype)
+    perms = get_doctype_permissions(doc.doctype, doc=doc)
+    already_amended = None
+    if doc.docstatus == 2:
+        already_amended = frappe.db.get_value(doc.doctype, {"amended_from": doc.name}, "name")
+
     data["permissions"] = perms
     data["can_edit"] = doc.docstatus == 0 and perms["write"]
     data["can_submit"] = doc.docstatus == 0 and perms["submit"]
     data["can_delete"] = doc.docstatus == 0 and perms["delete"]
     data["can_cancel"] = doc.docstatus == 1 and perms["cancel"]
+    data["can_amend"] = doc.docstatus == 2 and perms["amend"] and not already_amended
+    data["amended_from"] = doc.get("amended_from")
+    data["amended_to"] = already_amended
+    data["allowed_actions"] = build_allowed_actions(data)
     return data
 
 
@@ -972,6 +1015,84 @@ def cancel_doc(doctype, name):
         frappe.db.commit()
         doc.reload()
         return {"status": "success", "data": serialize_doc(doc)}
+
+    except frappe.PermissionError as e:
+        return error_response(str(e), status_code=403)
+    except Exception as e:
+        frappe.db.rollback()
+        return error_response(str(e), status_code=400)
+
+
+def amend_doc(doctype, name, data=None):
+    """Amend a Cancelled document into a new Draft (-1, -2 series) preserving original dates, items, and custom fields."""
+    if not require_login():
+        return {"status": "error", "message": "Authentication required"}
+
+    if not name or not frappe.db.exists(doctype, name):
+        return error_response(f"{doctype} '{name}' not found.", status_code=404)
+
+    try:
+        doc = frappe.get_doc(doctype, name)
+        if not frappe.has_permission(doctype, "amend", doc=doc) or not frappe.has_permission(doctype, "create"):
+            return error_response(f"Not permitted to amend {doctype} '{name}'.", status_code=403)
+
+        if doc.docstatus != 2:
+            return error_response(
+                f"Only Cancelled documents can be amended. {doctype} '{name}' must be cancelled first.",
+                status_code=400,
+            )
+
+        existing = frappe.db.get_value(doctype, {"amended_from": name}, "name")
+        if existing:
+            return error_response(
+                f"{doctype} '{name}' has already been amended as '{existing}'.",
+                status_code=400,
+            )
+
+        payload = parse_payload(data) if data is not None else {}
+        # Ignore wrapper keys if raw request body was parsed
+        if payload.get("name") == name and "data" not in payload and len(payload) == 1:
+            payload = {}
+
+        amended_doc = frappe.copy_doc(doc)
+        amended_doc.docstatus = 0
+        amended_doc.amended_from = doc.name
+
+        if payload:
+            cfg = DOCTYPE_CONFIG.get(doctype, {})
+            _apply_header_fields(amended_doc, doctype, payload, is_create=False)
+            if "items" in payload and hasattr(amended_doc, "items"):
+                company = amended_doc.company or DEFAULT_COMPANY
+                price_list = (
+                    amended_doc.get("buying_price_list") or DEFAULT_BUYING_PRICE_LIST
+                    if doctype == "Purchase Order"
+                    else amended_doc.get("selling_price_list") or DEFAULT_PRICE_LIST
+                )
+                default_wh = amended_doc.get("set_warehouse") if cfg.get("has_set_warehouse") else None
+                secondary_date = (
+                    amended_doc.get("delivery_date")
+                    if doctype == "Sales Order"
+                    else amended_doc.get("schedule_date")
+                    if doctype in ("Material Request", "Purchase Order")
+                    else None
+                )
+                prepared_items = _prepare_items(
+                    doctype,
+                    payload.get("items"),
+                    company=company,
+                    price_list=price_list,
+                    default_warehouse=default_wh,
+                    header_delivery_date=secondary_date,
+                )
+                amended_doc.set("items", prepared_items)
+            taxes = _prepare_taxes(payload)
+            if taxes is not None and hasattr(amended_doc, "taxes"):
+                amended_doc.set("taxes", taxes)
+
+        amended_doc.insert()
+        frappe.db.commit()
+        amended_doc.reload()
+        return {"status": "success", "data": serialize_doc(amended_doc)}
 
     except frappe.PermissionError as e:
         return error_response(str(e), status_code=403)

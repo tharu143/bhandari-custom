@@ -3,6 +3,8 @@ import frappe
 from frappe.utils import cint, flt
 from bhandari_custom.api.utils import (
     DOCTYPE_CONFIG,
+    amend_doc,
+    build_allowed_actions,
     cancel_doc,
     create_doc,
     delete_doc,
@@ -173,6 +175,7 @@ def get_sales_order(name):
             and doc_data.get("status") not in ("Closed", "On Hold", "Cancelled")
             and bool(frappe.has_permission("Sales Invoice", "create"))
         )
+        doc_data["allowed_actions"] = build_allowed_actions(doc_data)
     return res
 
 
@@ -204,6 +207,12 @@ def submit_sales_order(name):
 def cancel_sales_order(name):
     """Cancel a Submitted Sales Order."""
     return cancel_doc(DOCTYPE, name)
+
+
+@frappe.whitelist()
+def amend_sales_order(name, data=None):
+    """Amend a Cancelled Sales Order into a new Draft (-1, -2 series)."""
+    return amend_doc(DOCTYPE, name, data)
 
 
 @frappe.whitelist()

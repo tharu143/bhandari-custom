@@ -3,6 +3,8 @@ import frappe
 from frappe.utils import cint, flt, nowdate
 from bhandari_custom.api.payment_entry import _resolve_mop_account
 from bhandari_custom.api.utils import (
+    amend_doc,
+    build_allowed_actions,
     cancel_doc,
     create_doc,
     delete_doc,
@@ -62,6 +64,7 @@ def get_sales_invoice(name):
             and flt(doc_data.get("outstanding_amount")) > 0
             and bool(frappe.has_permission("Payment Entry", "create"))
         )
+        doc_data["allowed_actions"] = build_allowed_actions(doc_data)
     return res
 
 
@@ -93,6 +96,12 @@ def submit_sales_invoice(name):
 def cancel_sales_invoice(name):
     """Cancel a Submitted Sales Invoice."""
     return cancel_doc(DOCTYPE, name)
+
+
+@frappe.whitelist()
+def amend_sales_invoice(name, data=None):
+    """Amend a Cancelled Sales Invoice into a new Draft (-1, -2 series)."""
+    return amend_doc(DOCTYPE, name, data)
 
 
 @frappe.whitelist()

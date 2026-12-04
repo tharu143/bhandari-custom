@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 import frappe
 from frappe import _
-from frappe.utils import flt, nowdate
+from frappe.utils import cint, flt, nowdate
 from bhandari_custom.api.utils import (
     DEFAULT_COMPANY,
     cancel_doc,
@@ -122,12 +122,111 @@ def _apply_payment_fields(doc, payload, is_create=False):
         for row in payload["references"]:
             if not row.get("reference_doctype") or not row.get("reference_name"):
                 continue
-            refs.append({
+            ref_row = {
                 "reference_doctype": row["reference_doctype"],
                 "reference_name": row["reference_name"],
                 "allocated_amount": flt(row.get("allocated_amount")),
-            })
+            }
+            for opt_ref in ("due_date", "total_amount", "outstanding_amount", "exchange_rate", "payment_term"):
+                if row.get(opt_ref) is not None:
+                    ref_row[opt_ref] = row[opt_ref]
+            refs.append(ref_row)
         doc.set("references", refs)
+    elif cint(payload.get("auto_allocate")) and doc.party_type and doc.party:
+        account = doc.paid_from if doc.payment_type == "Receive" else doc.paid_to
+        fetched = _fetch_outstanding_refs(
+            party_type=doc.party_type,
+            party=doc.party,
+            company=company,
+            party_account=account,
+            posting_date=doc.posting_date,
+            get_invoices=True,
+            get_orders=True,
+            paid_amount=doc.paid_amount,
+            auto_allocate=True,
+        )
+        doc.set("references", [
+            {
+                "reference_doctype": r["reference_doctype"],
+                "reference_name": r["reference_name"],
+                "total_amount": r["total_amount"],
+                "outstanding_amount": r["outstanding_amount"],
+                "allocated_amount": r["allocated_amount"],
+                "exchange_rate": r["exchange_rate"],
+            }
+            for r in fetched["references"] if flt(r["allocated_amount"]) > 0
+        ])
+
+
+def _fetch_outstanding_refs(
+    party_type,
+    party,
+    company=DEFAULT_COMPANY,
+    party_account=None,
+    posting_date=None,
+    get_invoices=True,
+    get_orders=False,
+    paid_amount=0.0,
+    auto_allocate=False,
+):
+    """Fetch ERPNext outstanding Invoices and/or Orders with optional FIFO allocation."""
+    from erpnext.accounts.doctype.payment_entry.payment_entry import get_outstanding_reference_documents
+
+    company = company or DEFAULT_COMPANY
+    resolved_account = party_account or _resolve_party_account(party_type, company)
+    if not resolved_account or not party_type or not party:
+        return {
+            "references": [],
+            "total_outstanding": 0.0,
+            "total_allocated_amount": 0.0,
+            "unallocated_amount": flt(paid_amount),
+        }
+
+    args = {
+        "posting_date": posting_date or nowdate(),
+        "company": company,
+        "party_type": party_type,
+        "party": party,
+        "party_account": resolved_account,
+        "get_outstanding_invoices": bool(get_invoices),
+        "get_orders_to_be_billed": bool(get_orders),
+    }
+    raw_rows = get_outstanding_reference_documents(args, validate=True) or []
+
+    remaining = flt(paid_amount)
+    total_outstanding = 0.0
+    total_allocated = 0.0
+    refs = []
+
+    for r in raw_rows:
+        outstanding = flt(r.get("outstanding_amount"))
+        total_amt = flt(r.get("invoice_amount"))
+        alloc = 0.0
+        if auto_allocate and remaining > 0 and outstanding > 0:
+            alloc = round(min(remaining, outstanding), 2)
+            remaining = round(remaining - alloc, 2)
+            total_allocated = round(total_allocated + alloc, 2)
+
+        total_outstanding = round(total_outstanding + outstanding, 2)
+        refs.append({
+            "reference_doctype": r.get("voucher_type"),
+            "reference_name": r.get("voucher_no"),
+            "posting_date": r.get("posting_date"),
+            "due_date": r.get("due_date"),
+            "total_amount": total_amt,
+            "outstanding_amount": outstanding,
+            "allocated_amount": alloc,
+            "exchange_rate": flt(r.get("exchange_rate")) or 1.0,
+            "currency": r.get("currency") or "INR",
+            "payment_term": r.get("payment_term"),
+        })
+
+    return {
+        "references": refs,
+        "total_outstanding": total_outstanding,
+        "total_allocated_amount": total_allocated,
+        "unallocated_amount": round(max(flt(paid_amount) - total_allocated, 0.0), 2) if flt(paid_amount) > 0 else 0.0,
+    }
 
 
 @frappe.whitelist()
@@ -169,37 +268,87 @@ def get_payment_entry(name):
 
 
 @frappe.whitelist()
-def get_outstanding_invoices(party_type, party, company=DEFAULT_COMPANY):
-    """Fetch unpaid Sales/Purchase Invoices for allocating Payment Entry references."""
+def get_outstanding_references(
+    party_type,
+    party,
+    payment_type="Receive",
+    company=DEFAULT_COMPANY,
+    get_invoices=1,
+    get_orders=0,
+    paid_amount=0,
+    auto_allocate=0,
+    party_account=None,
+    posting_date=None,
+):
+    """Fetch outstanding Invoices and/or Orders for Payment References table with optional FIFO allocation."""
     if not require_login():
         return {"status": "error", "message": "Authentication required"}
 
-    company = company or DEFAULT_COMPANY
-    if party_type == "Customer":
-        rows = frappe.get_list(
-            "Sales Invoice",
-            filters={"customer": party, "company": company, "docstatus": 1, "outstanding_amount": [">", 0]},
-            fields=["name", "posting_date", "due_date", "grand_total", "outstanding_amount", "currency"],
-            order_by="posting_date asc",
-            page_length=100,
+    try:
+        result = _fetch_outstanding_refs(
+            party_type=party_type,
+            party=party,
+            company=company or DEFAULT_COMPANY,
+            party_account=party_account,
+            posting_date=posting_date,
+            get_invoices=bool(cint(get_invoices)),
+            get_orders=bool(cint(get_orders)),
+            paid_amount=flt(paid_amount),
+            auto_allocate=bool(cint(auto_allocate)),
         )
-        for r in rows:
-            r["reference_doctype"] = "Sales Invoice"
-        return {"status": "success", "data": rows}
+        return {"status": "success", "data": result}
+    except frappe.PermissionError as e:
+        return error_response(str(e), status_code=403)
+    except Exception as e:
+        return error_response(str(e), status_code=400)
 
-    if party_type == "Supplier":
-        rows = frappe.get_list(
-            "Purchase Invoice",
-            filters={"supplier": party, "company": company, "docstatus": 1, "outstanding_amount": [">", 0]},
-            fields=["name", "posting_date", "due_date", "grand_total", "outstanding_amount", "currency"],
-            order_by="posting_date asc",
-            page_length=100,
-        )
-        for r in rows:
-            r["reference_doctype"] = "Purchase Invoice"
-        return {"status": "success", "data": rows}
 
-    return {"status": "success", "data": []}
+@frappe.whitelist()
+def get_outstanding_invoices(
+    party_type,
+    party,
+    company=DEFAULT_COMPANY,
+    paid_amount=0,
+    auto_allocate=0,
+    party_account=None,
+    posting_date=None,
+):
+    """Fetch unpaid Sales/Purchase Invoices for allocating Payment Entry references."""
+    return get_outstanding_references(
+        party_type=party_type,
+        party=party,
+        company=company,
+        get_invoices=1,
+        get_orders=0,
+        paid_amount=paid_amount,
+        auto_allocate=auto_allocate,
+        party_account=party_account,
+        posting_date=posting_date,
+    )
+
+
+@frappe.whitelist()
+def get_outstanding_orders(
+    party_type,
+    party,
+    company=DEFAULT_COMPANY,
+    paid_amount=0,
+    auto_allocate=0,
+    party_account=None,
+    posting_date=None,
+):
+    """Fetch unbilled Sales/Purchase Orders for advance allocation in Payment Entry references."""
+    return get_outstanding_references(
+        party_type=party_type,
+        party=party,
+        company=company,
+        get_invoices=0,
+        get_orders=1,
+        paid_amount=paid_amount,
+        auto_allocate=auto_allocate,
+        party_account=party_account,
+        posting_date=posting_date,
+    )
 
 
 @frappe.whitelist()

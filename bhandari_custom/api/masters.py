@@ -67,28 +67,40 @@ def get_form_masters(company=DEFAULT_COMPANY):
         page_length=50,
     )
 
-    tax_accounts = frappe.get_list(
-        "Account",
-        filters={"company": company, "account_type": "Tax", "is_group": 0, "disabled": 0},
-        fields=["name", "account_name", "company", "tax_rate"],
-        order_by="name asc",
-        page_length=50,
+    tax_accounts = (
+        frappe.get_list(
+            "Account",
+            filters={"company": company, "account_type": "Tax", "is_group": 0, "disabled": 0},
+            fields=["name", "account_name", "company", "tax_rate"],
+            order_by="name asc",
+            page_length=50,
+        )
+        if frappe.has_permission("Account", "read")
+        else []
     )
 
-    tax_templates = frappe.get_list(
-        "Sales Taxes and Charges Template",
-        filters={"company": company, "disabled": 0},
-        fields=["name", "title", "is_default"],
-        order_by="name asc",
-        page_length=50,
+    tax_templates = (
+        frappe.get_list(
+            "Sales Taxes and Charges Template",
+            filters={"company": company, "disabled": 0},
+            fields=["name", "title", "is_default"],
+            order_by="name asc",
+            page_length=50,
+        )
+        if frappe.has_permission("Sales Taxes and Charges Template", "read")
+        else []
     )
 
-    sales_invoices_ref = frappe.get_list(
-        "Sales Invoice",
-        filters={"company": company, "docstatus": ["!=", 2]},
-        fields=["name", "customer", "customer_name", "posting_date", "grand_total", "status"],
-        order_by="modified desc",
-        page_length=100,
+    sales_invoices_ref = (
+        frappe.get_list(
+            "Sales Invoice",
+            filters={"company": company, "docstatus": ["!=", 2]},
+            fields=["name", "customer", "customer_name", "posting_date", "grand_total", "status"],
+            order_by="modified desc",
+            page_length=100,
+        )
+        if frappe.has_permission("Sales Invoice", "read")
+        else []
     )
 
     return {
